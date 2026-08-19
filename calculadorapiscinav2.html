@@ -1,0 +1,292 @@
+from pathlib import Path
+
+html = r'''<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Simulador de Piscina</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--text:#17202a;--muted:#667085;--line:#d0d5dd;--soft:#eef1f4}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.app{max-width:560px;margin:auto;min-height:100vh;padding:16px 14px 36px}.card{background:var(--card);border-radius:24px;padding:24px;box-shadow:0 8px 30px rgba(0,0,0,.07)}
+.brand{font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+h1{font-size:28px;line-height:1.1;margin:0 0 8px}h2{font-size:23px;line-height:1.2;margin:0 0 8px}
+p{color:var(--muted);line-height:1.45;margin:0 0 20px}.step{font-size:13px;color:var(--muted);margin-bottom:18px}
+.progress{height:5px;background:#e4e7ec;border-radius:99px;overflow:hidden;margin:18px 0 24px}.bar{height:100%;background:var(--text);width:0;transition:.25s}
+label{display:block;font-weight:650;margin:14px 0 7px}.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+input{width:100%;padding:15px;border:1px solid var(--line);border-radius:12px;font-size:18px;background:#fff;color:var(--text);outline:none}
+input:focus{border-color:var(--text);box-shadow:0 0 0 3px rgba(23,32,42,.08)}.unit{position:relative}.unit input{padding-right:45px}.unit span{position:absolute;right:14px;top:16px;color:var(--muted)}
+.options{display:grid;gap:10px;margin:18px 0}.option{width:100%;border:1px solid var(--line);background:#fff;border-radius:14px;padding:16px;text-align:left;font-size:17px;font-weight:650;color:var(--text)}
+.actions{display:flex;gap:10px;margin-top:24px}.actions button{flex:1;border:0;border-radius:13px;padding:15px;font-size:16px;font-weight:750}
+.primary{background:var(--text);color:#fff}.secondary{background:var(--soft);color:var(--text)}
+.error{display:none;background:#fef3f2;color:#b42318;border-radius:10px;padding:10px 12px;margin-top:12px;font-size:14px}
+.summary{background:#f8fafc;border-radius:16px;padding:14px;margin-top:14px}.line{display:flex;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid #e4e7ec}.line:last-child{border-bottom:0}.line strong{text-align:right}
+.big{font-size:29px;font-weight:850;margin:4px 0 18px}.resultCard{background:var(--text);color:#fff;border-radius:18px;padding:20px;margin-top:18px}.resultCard .muted{color:#cbd5df}.resultCard .big{color:#fff}
+.note{font-size:12px;color:var(--muted);margin-top:15px}.hidden{display:none}
+@media(max-width:390px){.card{padding:20px}.row{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="app"><div class="card">
+<div class="brand">Simulação</div>
+<h1>Calculadora de Piscina</h1>
+<p>Responda às perguntas. O resultado será calculado somente ao final.</p>
+<div class="progress"><div id="bar" class="bar"></div></div>
+<div id="screen"></div>
+</div></div>
+
+<script>
+const D={
+ pool:{}, hydro:null, shared:null,
+ concreteThickness:0.15, concretePrice:506,
+ plasterThickness:0.02, cementPrice:47, fineSandPrice:58, coarseSandPrice:115, plasterLabor:30,
+ tilePrice:85, tileLabor:70, waterproofPrice:53, waterproofLabor:30,
+ blockPriceMille:1100, formPrice:78, executionLabor:350
+};
+const defaults={...D};
+let step=0;
+
+const steps=[
+"Dimensões da piscina","Hidromassagem","Dimensões da hidromassagem",
+"Parede compartilhada","Dimensão compartilhada","Concreto",
+"Preço do concreto","Reboco","Materiais do reboco","Mão de obra do reboco",
+"Revestimento","Mão de obra do revestimento","Impermeabilização",
+"Mão de obra da impermeabilização","Forma externa","Forma interna",
+"Mão de obra — parte cinza","Resultado"
+];
+
+function money(v){return v.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});}
+function n(id){let v=document.getElementById(id).value.replace(",",".");return parseFloat(v);}
+function showError(msg){let e=document.getElementById("error");e.textContent=msg;e.style.display="block";}
+function validPositive(ids){
+ for(const id of ids){const v=n(id);if(!(v>0)){showError("Preencha todos os campos com valores válidos.");return false;}}
+ return true;
+}
+function set(html){
+ document.getElementById("screen").innerHTML=html;
+ document.getElementById("bar").style.width=(step/(steps.length-1)*100)+"%";
+}
+function navBack(){if(step>0){step--;render();}}
+
+function render(){
+ const s=steps[step];
+ if(step===0)set(`
+ <div class="step">1 de ${steps.length-1}</div><h2>Qual o tamanho da piscina?</h2>
+ <p>Informe as dimensões internas da piscina.</p>
+ <div class="row">
+ <div><label>Comprimento</label><div class="unit"><input id="c" inputmode="decimal" placeholder="Ex.: 8"><span>m</span></div></div>
+ <div><label>Largura</label><div class="unit"><input id="l" inputmode="decimal" placeholder="Ex.: 4"><span>m</span></div></div></div>
+ <label>Profundidade</label><div class="unit"><input id="p" inputmode="decimal" placeholder="Ex.: 1,40"><span>m</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="primary" onclick="savePool()">Continuar</button></div>`);
+ else if(step===1)set(`
+ <div class="step">2 de ${steps.length-1}</div><h2>A piscina terá hidromassagem?</h2>
+ <div class="options"><button class="option" onclick="hasHydro(true)">Sim</button><button class="option" onclick="hasHydro(false)">Não</button></div>
+ <div class="actions"><button class="secondary" onclick="navBack()">Voltar</button></div>`);
+ else if(step===2)set(`
+ <div class="step">3 de ${steps.length-1}</div><h2>Qual o tamanho da hidromassagem?</h2>
+ <p>A profundidade da hidromassagem será considerada como <strong>1,00 m</strong>.</p>
+ <div class="row"><div><label>Comprimento</label><div class="unit"><input id="hc" inputmode="decimal" placeholder="Ex.: 2"><span>m</span></div></div>
+ <div><label>Largura</label><div class="unit"><input id="hl" inputmode="decimal" placeholder="Ex.: 2"><span>m</span></div></div></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="saveHydro()">Continuar</button></div>`);
+ else if(step===3)set(`
+ <div class="step">4 de ${steps.length-1}</div><h2>A hidromassagem terá uma parede compartilhada com a piscina?</h2>
+ <div class="options"><button class="option" onclick="shared(true)">Sim</button><button class="option" onclick="shared(false)">Não</button></div>
+ <div class="actions"><button class="secondary" onclick="navBack()">Voltar</button></div>`);
+ else if(step===4)set(`
+ <div class="step">5 de ${steps.length-1}</div><h2>Qual dimensão da hidromassagem será compartilhada?</h2>
+ <p>Escolha a dimensão correspondente à parede em comum.</p>
+ <div class="options">
+ <button class="option" onclick="chooseShared(${D.hydro?.c||0})">Dimensão de ${fmt(D.hydro.c)} m</button>
+ <button class="option" onclick="chooseShared(${D.hydro?.l||0})">Dimensão de ${fmt(D.hydro.l)} m</button>
+ </div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button></div>`);
+ else if(step===5)set(`
+ <div class="step">6 de ${steps.length-1}</div><h2>Qual será a espessura do concreto?</h2>
+ <label>Espessura</label><div class="unit"><input id="ct" inputmode="decimal" value="15"><span>cm</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="saveCt()">Continuar</button></div>`);
+ else if(step===6)set(`
+ <div class="step">7 de ${steps.length-1}</div><h2>Qual o valor do m³ do concreto?</h2>
+ <label>Preço do concreto</label><div class="unit"><input id="cp" inputmode="decimal" value="${D.concretePrice}"><span>R$</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="saveCp()">Continuar</button></div>`);
+ else if(step===7)set(`
+ <div class="step">8 de ${steps.length-1}</div><h2>Qual será a espessura do reboco?</h2>
+ <label>Espessura</label><div class="unit"><input id="pt" inputmode="decimal" value="2"><span>cm</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="savePt()">Continuar</button></div>`);
+ else if(step===8)set(`
+ <div class="step">9 de ${steps.length-1}</div><h2>Quais os preços dos materiais do reboco?</h2>
+ <label>Cimento — saco</label><div class="unit"><input id="cement" inputmode="decimal" value="47"><span>R$</span></div>
+ <label>Areia fina — m³</label><div class="unit"><input id="fine" inputmode="decimal" value="58"><span>R$</span></div>
+ <label>Areia grossa — m³</label><div class="unit"><input id="coarse" inputmode="decimal" value="115"><span>R$</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="savePlasterMat()">Continuar</button></div>`);
+ else if(step===9)set(`
+ <div class="step">10 de ${steps.length-1}</div><h2>Qual o valor da mão de obra do reboco?</h2>
+ <label>Mão de obra</label><div class="unit"><input id="pl" inputmode="decimal" value="30"><span>R$/m²</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="savePl()">Continuar</button></div>`);
+ else if(step===10)set(`
+ <div class="step">11 de ${steps.length-1}</div><h2>Qual o valor do revestimento?</h2>
+ <label>Revestimento</label><div class="unit"><input id="tile" inputmode="decimal" value="85"><span>R$/m²</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="saveTile()">Continuar</button></div>`);
+ else if(step===11)set(`
+ <div class="step">12 de ${steps.length-1}</div><h2>Qual a mão de obra de assentamento?</h2>
+ <label>Mão de obra</label><div class="unit"><input id="tl" inputmode="decimal" value="70"><span>R$/m²</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="saveTl()">Continuar</button></div>`);
+ else if(step===12)set(`
+ <div class="step">13 de ${steps.length-1}</div><h2>Qual o valor da impermeabilização?</h2>
+ <label>Argamassa polimérica</label><div class="unit"><input id="wp" inputmode="decimal" value="53"><span>R$/m²</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="saveWp()">Continuar</button></div>`);
+ else if(step===13)set(`
+ <div class="step">14 de ${steps.length-1}</div><h2>Qual a mão de obra de impermeabilização?</h2>
+ <label>Mão de obra</label><div class="unit"><input id="wl" inputmode="decimal" value="30"><span>R$/m²</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="saveWl()">Continuar</button></div>`);
+ else if(step===14)set(`
+ <div class="step">15 de ${steps.length-1}</div><h2>Qual o preço do bloco cerâmico?</h2>
+ <p>Bloco deitado, face de 9 × 19 cm.</p>
+ <label>Milheiro</label><div class="unit"><input id="bp" inputmode="decimal" value="1100"><span>R$</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="saveBp()">Continuar</button></div>`);
+ else if(step===15)set(`
+ <div class="step">16 de ${steps.length-1}</div><h2>Qual o valor da forma interna?</h2>
+ <label>Painel de forma</label><div class="unit"><input id="fp" inputmode="decimal" value="78"><span>R$/m²</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="saveFp()">Continuar</button></div>`);
+ else if(step===16)set(`
+ <div class="step">17 de ${steps.length-1}</div><h2>Qual a mão de obra de execução — parte cinza?</h2>
+ <p>O cálculo considera somente as áreas dos fundos da piscina e da hidromassagem.</p>
+ <label>Mão de obra</label><div class="unit"><input id="el" inputmode="decimal" value="350"><span>R$/m²</span></div>
+ <div id="error" class="error"></div><div class="actions"><button class="secondary" onclick="navBack()">Voltar</button><button class="primary" onclick="finish()">Calcular</button></div>`);
+ else showResult();
+}
+
+function fmt(v){return Number(v).toFixed(2).replace(".",",")}
+function savePool(){if(!validPositive(["c","l","p"]))return;D.pool={c:n("c"),l:n("l"),p:n("p")};step=1;render()}
+function hasHydro(v){D.hydro=v?{c:0,l:0,p:1}:null;D.shared=null;step=v?2:5;render()}
+function saveHydro(){if(!validPositive(["hc","hl"]))return;D.hydro={c:n("hc"),l:n("hl"),p:1};step=3;render()}
+function shared(v){D.shared=v?0:null;step=v?4:5;render()}
+function chooseShared(v){D.shared=v;step=5;render()}
+function saveCt(){if(!validPositive(["ct"]))return;D.concreteThickness=n("ct")/100;step=6;render()}
+function saveCp(){if(!validPositive(["cp"]))return;D.concretePrice=n("cp");step=7;render()}
+function savePt(){if(!validPositive(["pt"]))return;D.plasterThickness=n("pt")/100;step=8;render()}
+function savePlasterMat(){if(!validPositive(["cement","fine","coarse"]))return;D.cementPrice=n("cement");D.fineSandPrice=n("fine");D.coarseSandPrice=n("coarse");step=9;render()}
+function savePl(){if(!validPositive(["pl"]))return;D.plasterLabor=n("pl");step=10;render()}
+function saveTile(){if(!validPositive(["tile"]))return;D.tilePrice=n("tile");step=11;render()}
+function saveTl(){if(!validPositive(["tl"]))return;D.tileLabor=n("tl");step=12;render()}
+function saveWp(){if(!validPositive(["wp"]))return;D.waterproofPrice=n("wp");step=13;render()}
+function saveWl(){if(!validPositive(["wl"]))return;D.waterproofLabor=n("wl");step=14;render()}
+function saveBp(){if(!validPositive(["bp"]))return;D.blockPriceMille=n("bp");step=15;render()}
+function saveFp(){if(!validPositive(["fp"]))return;D.formPrice=n("fp");step=16;render()}
+function finish(){if(!validPositive(["el"]))return;D.executionLabor=n("el");step=17;render()}
+
+function calc(){
+ const p=D.pool,h=D.hydro;
+ const poolBottom=p.c*p.l, poolWall=2*(p.c+p.l)*p.p, poolArea=poolBottom+poolWall;
+ let hydroBottom=0,hydroWall=0,hydroArea=0;
+ if(h){hydroBottom=h.c*h.l;hydroWall=2*(h.c+h.l)*h.p;hydroArea=hydroBottom+hydroWall}
+ const finishArea=poolArea+hydroArea;
+
+ // Concreto: uma parede compartilhada só uma vez, com a altura da piscina.
+ let concreteArea=poolArea;
+ if(h){
+   if(D.shared) concreteArea += hydroArea - D.shared*h.p;
+   else concreteArea += hydroArea;
+ }
+ let concreteVolumeRaw=concreteArea*D.concreteThickness;
+ // Trabalha em múltiplos de 0,5 m³, sempre para cima.
+ let concreteVolume=Math.ceil(concreteVolumeRaw/0.5)*0.5;
+
+ const steelKg=concreteVolume*112.5;
+ const concreteCost=concreteVolume*D.concretePrice;
+ const steelCost=steelKg*7;
+
+ const tileCost=finishArea*D.tilePrice;
+ const mortarPacks=Math.ceil(finishArea/2);
+ const mortarCost=mortarPacks*52;
+ const tileLaborCost=finishArea*D.tileLabor;
+
+ const waterproofCost=finishArea*(D.waterproofPrice+D.waterproofLabor);
+
+ // Reboco: área total x espessura; 10% de perda.
+ const plasterVolume=finishArea*D.plasterThickness;
+ const plasterToProduce=plasterVolume*1.10;
+ const batchYield=0.036+0.180+0.036; // cimento + areia fina + areia grossa
+ const batches=Math.ceil(plasterToProduce/batchYield);
+ const plasterCement=batches;
+ const plasterFine=batches*0.180;
+ const plasterCoarse=batches*0.036;
+ const plasterMaterialCost=plasterCement*D.cementPrice+plasterFine*D.fineSandPrice+plasterCoarse*D.coarseSandPrice;
+ const plasterLaborCost=finishArea*D.plasterLabor;
+ const plasterTotal=plasterMaterialCost+plasterLaborCost;
+
+ // Bloco externo: apenas perímetros externos; parede compartilhada não é externa.
+ let externalPerimeter=2*(p.c+p.l);
+ if(h){
+   const hPer=2*(h.c+h.l);
+   if(D.shared){
+     externalPerimeter += hPer-D.shared;
+   } else externalPerimeter += hPer;
+ }
+ const externalBlockArea=externalPerimeter*(p.p+(h?h.p:0)); // NÃO usar assim: corrigido abaixo
+ // área externa correta por estrutura
+ const poolExternalArea=2*(p.c+p.l)*p.p;
+ const hydroExternalArea=h?(2*(h.c+h.l)-(D.shared||0))*h.p:0;
+ const blockArea=poolExternalArea+hydroExternalArea;
+ const blocks=Math.ceil(blockArea/0.0171);
+ const blockCost=blocks*(D.blockPriceMille/1000);
+
+ // Forma interna: todas as faces das paredes; compartilhada recebe dois lados.
+ const formArea=poolWall+hydroWall;
+ const formCost=formArea*D.formPrice;
+
+ // Parte cinza: fundos.
+ const executionArea=poolBottom+hydroBottom;
+ const executionCost=executionArea*D.executionLabor;
+
+ const total=concreteCost+steelCost+tileCost+mortarCost+tileLaborCost+waterproofCost+plasterTotal+blockCost+formCost+executionCost;
+
+ const waterVolume=poolBottom*p.p+ (h?hydroBottom*h.p:0);
+ return {poolBottom,poolWall,poolArea,hydroBottom,hydroWall,hydroArea,finishArea,concreteArea,concreteVolumeRaw,concreteVolume,steelKg,concreteCost,steelCost,tileCost,mortarPacks,mortarCost,tileLaborCost,waterproofCost,plasterVolume,plasterToProduce,batches,plasterMaterialCost,plasterLaborCost,plasterTotal,blockArea,blocks,blockCost,formArea,formCost,executionArea,executionCost,total,waterVolume};
+}
+
+function showResult(){
+ const x=calc();
+ const perM2=x.total/x.finishArea;
+ const perM3=x.waterVolume?x.total/x.waterVolume:0;
+ set(`
+ <div class="step">Resultado</div><h2>Simulação concluída</h2>
+ <div class="resultCard"><div class="muted">Custo estimado</div><div class="big">${money(x.total)}</div>
+ <div class="muted">Custo por m² de área total</div><div style="font-size:20px;font-weight:800">${money(perM2)}</div>
+ <div class="muted" style="margin-top:12px">Custo por m³ de água</div><div style="font-size:20px;font-weight:800">${money(perM3)}</div></div>
+ <div class="summary">
+ <div class="line"><span>Área total (fundo + paredes)</span><strong>${fmt(x.finishArea)} m²</strong></div>
+ <div class="line"><span>Volume de água</span><strong>${fmt(x.waterVolume)} m³</strong></div>
+ <div class="line"><span>Volume bruto de concreto</span><strong>${fmt(x.concreteVolumeRaw)} m³</strong></div>
+ <div class="line"><span>Volume considerado de concreto</span><strong>${fmt(x.concreteVolume)} m³</strong></div>
+ <div class="line"><span>Aço</span><strong>${fmt(x.steelKg)} kg</strong></div>
+ <div class="line"><span>Blocos cerâmicos</span><strong>${x.blocks} un.</strong></div>
+ <div class="line"><span>Painel de forma</span><strong>${fmt(x.formArea)} m²</strong></div>
+ <div class="line"><span>Argamassa do revestimento</span><strong>${x.mortarPacks} pacotes</strong></div>
+ <div class="line"><span>Traços de reboco</span><strong>${x.batches}</strong></div>
+ </div>
+ <div class="summary">
+ <div class="line"><span>Concreto</span><strong>${money(x.concreteCost)}</strong></div>
+ <div class="line"><span>Ferragem</span><strong>${money(x.steelCost)}</strong></div>
+ <div class="line"><span>Revestimento</span><strong>${money(x.tileCost)}</strong></div>
+ <div class="line"><span>Argamassa de assentamento</span><strong>${money(x.mortarCost)}</strong></div>
+ <div class="line"><span>Mão de obra do revestimento</span><strong>${money(x.tileLaborCost)}</strong></div>
+ <div class="line"><span>Impermeabilização</span><strong>${money(x.waterproofCost)}</strong></div>
+ <div class="line"><span>Reboco</span><strong>${money(x.plasterTotal)}</strong></div>
+ <div class="line"><span>Bloco cerâmico</span><strong>${money(x.blockCost)}</strong></div>
+ <div class="line"><span>Forma interna</span><strong>${money(x.formCost)}</strong></div>
+ <div class="line"><span>Execução — parte cinza</span><strong>${money(x.executionCost)}</strong></div>
+ <div class="line" style="font-weight:800;font-size:18px"><span>Total</span><strong>${money(x.total)}</strong></div>
+ </div>
+ <p class="note">Versão de teste. Os custos exibidos são os itens definidos até agora. Borda, tubulação, bombas, filtro e demais acabamentos/equipamentos não estão incluídos.</p>
+ <div class="actions"><button class="primary" onclick="location.reload()">Nova simulação</button></div>
+ `);
+}
+render();
+</script>
+</body>
+</html>
+'''
+path=Path("/mnt/data/simulador_piscina_v1.html")
+path.write_text(html,encoding="utf-8")
+print(f"[Baixar o simulador HTML](sandbox:{path})")
